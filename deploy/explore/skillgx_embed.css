@@ -1,0 +1,123 @@
+/* The embedding frame inherits SkillGX's color-scheme. Match its canvas in both modes. */
+:root {
+  color-scheme: light;
+  background: transparent;
+  scrollbar-width: thin;
+  scrollbar-color: #a9b4bd transparent;
+}
+
+body { background: transparent; }
+.brand-row { display: none !important; }
+
+@media (prefers-color-scheme: dark) {
+  :root {
+    color-scheme: dark;
+    --embed-ink: #f3f6f8;
+    --embed-muted: #aab4bd;
+    --embed-surface: #15181b;
+    --embed-inset: #1e2327;
+    --embed-line: #2b3137;
+    --embed-hover: #282f35;
+    --embed-link: #a1c0e8;
+    --embed-action: #aec9eb;
+    --embed-on-action: #122131;
+    --embed-shadow: 0 14px 40px rgb(0 0 0 / 25%);
+    color: var(--embed-ink);
+    scrollbar-color: #4b5661 transparent;
+  }
+
+  :root :is(.hero h1, .drop-copy strong, .file-name, .file-detail strong, .file-row strong,
+      .prompt-area label, .prompt-area textarea, .delivery h2, .delivery-main strong, .delivery-heading h2,
+      .process-title strong, .evt.is-current .evt-title, .deliverable strong, .extract-top strong,
+      .extract-row b, .style-card strong, .announcement h2) {
+    color: var(--embed-ink);
+  }
+
+  :root :is(.hero h1 span + span, .hero-note, .showcase-heading, .drop-copy span, .selected-head,
+      .file-size, .file-row small, .file-count, .remove-file, .selected-files button, .prompt-area label span,
+      .composer-bottom p, .service-note, .site-footer, .footer-divider,
+      .delivery-content, .delivery-main span, .delivery-heading p, .delivery-source, .delivery-source strong,
+      .deliverable small, .delivery-note, .delivery-timing, .process-timing, .process-title span,
+      .process-title .process-close-hint, .process-elapsed, .process-estimate, .evt-title, .evt-detail,
+      .evt-time, .process-list li, .process-list small, .process-footer, .extract-row > span,
+      .extract-row em, .extract-foot, .style-card-caption small, .kb-count, .kb-status, .kb-pages, dialog p) {
+    color: var(--embed-muted);
+  }
+  :root .prompt-area textarea::placeholder { color: var(--embed-muted); }
+
+  :root :is(.composer, .process-card, .ppt-process-card, .extracted-card, .flow-card,
+      .style-card, .style-picker, dialog, .deliverable, #delivery-view .deliverable) {
+    background-color: var(--embed-surface);
+    border-color: var(--embed-line);
+    box-shadow: var(--embed-shadow);
+    color: var(--embed-ink);
+  }
+
+  :root .composer:has(#process-view:not([hidden])) {
+    background: transparent;
+    box-shadow: none;
+  }
+
+  :root :is(.drop-area, .selected-files li, .file-row, .search-toggle, .style-toggle, .style-picker-close,
+      .style-card-preview, .ghost-button, .stop-task-button, .file-download, .delivery-header > span,
+      .document-icon, .extract-badge, .step-icon, .reference-sources, .kb-pages button, dialog button) {
+    background-color: var(--embed-inset);
+    border-color: var(--embed-line);
+    color: var(--embed-link);
+  }
+  :root .reference-sources .drop-area { background: transparent; }
+  :root .reference-sources .drop-area:is(:hover, .is-dragover) { background: var(--embed-hover); }
+  :root .personal-knowledge { color: var(--embed-ink); }
+  :root :is(.kb-heading, .kb-files li) { border-color: var(--embed-line); }
+
+  :root :is(.drop-area:hover, .drop-area.is-dragover, .drop-area.dragover, .ghost-button:hover,
+      .search-toggle:hover, .style-toggle:hover, .file-download:hover, .remove-file:hover, .selected-files button:hover,
+      #delivery-view .deliverable:hover, .deliverable:hover .file-download,
+      .style-card:hover, .style-picker-close:hover, dialog button:hover) {
+    background-color: var(--embed-hover);
+    border-color: #4b5661;
+    color: var(--embed-ink);
+  }
+
+  :root :is(.add-control, .file-icon, .file-symbol, .process-list .current, .evt-icon, .extract-icon,
+      .extract-check, .extract-row i, .deliverable b, .delivery-bottom button, .process-footer button,
+      .style-fan-origin, .footer-credit, .kb-source-icon, .kb-chevron, .kb-file-icon, .kb-manage, .kb-refresh) {
+    color: var(--embed-link);
+  }
+
+  :root .file-icon { background-color: #253344; }
+  :root :is(.showcase-rule, .progress-track, .search-toggle-track),
+  :root .process-list li:not(:last-child)::before {
+    background-color: var(--embed-line);
+  }
+  :root .search-toggle[aria-pressed="true"] .search-toggle-track { background-color: #557fab; }
+
+  :root :is(.prompt-area, .composer-bottom, .start-row, .delivery-header, .site-footer,
+      .process-events, .evt, .process-footer, .delivery-bottom, .extract-row, .extract-foot) {
+    border-color: var(--embed-line);
+  }
+
+  :root :is(.submit-button, .download-button, #delivery-view #restart) {
+    background: var(--embed-action);
+    border-color: transparent;
+    color: var(--embed-on-action);
+  }
+  :root :is(.submit-button:hover:not(:disabled), .download-button:hover:not(:disabled),
+      #delivery-view #restart:hover) { background: #c7dbf4; color: var(--embed-on-action); }
+
+  :root :is(.fail-reason, .task-error, .entry-error, .service-note.is-alert) {
+    color: #ffc4a7;
+    border-color: #644332;
+    background-color: #2c211d;
+  }
+
+  :root .style-picker[data-expanded="true"]::backdrop,
+  :root dialog::backdrop { background: rgb(0 0 0 / 62%); }
+
+  /* Keep the sample artwork readable, with its surrounding cards matched to the UI. */
+  :root .sample { background: var(--embed-inset); border-color: #34404b; box-shadow: var(--embed-shadow); }
+  :root .back-sheet { background: var(--embed-inset); border-color: #34404b; box-shadow: var(--embed-shadow); }
+  :root .drawing-sheet { background: var(--embed-surface); border-color: #426078; box-shadow: var(--embed-shadow); }
+  :root .drawing-sheet :is(.sheet-top, .sheet-bottom, .sheet-top span:last-child) { color: var(--embed-muted); }
+  :root .shader-overlay text { fill: #aac2de; }
+}

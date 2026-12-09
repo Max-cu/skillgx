@@ -1,0 +1,198 @@
+.cdx-chat-pane { display: contents; }
+.cdx-chat-pane[hidden], .cdx-hub-layer[hidden] { display: none; }
+.cdx-hub-entry[aria-current] { background: var(--cdx-selected); font-weight: 600; }
+.cdx-hub-layer { flex: 1; min-height: 0; position: relative; isolation: isolate; }
+.skillhub-pane {
+  position: absolute;
+  inset: 0;
+  min-width: 0;
+  background: var(--cdx-canvas);
+  color: var(--cdx-ink);
+}
+.skillhub-content {
+  height: 100%;
+  overflow: auto;
+  box-sizing: border-box;
+  padding: calc(var(--cdx-top-clearance) + clamp(22px, 4vw, 46px)) clamp(18px, 5vw, 58px) 44px;
+  scrollbar-gutter: stable;
+}
+.skillhub-content > * { max-width: 1120px; margin-inline: auto; }
+.skillhub-header { padding-bottom: 26px; }
+.skillhub-back, .skillhub-text-action {
+  display: inline-flex;
+  align-items: center;
+  gap: 6px;
+  padding: 0;
+  border: 0;
+  background: transparent;
+  color: var(--cdx-muted);
+  font: inherit;
+  font-size: 12px;
+  cursor: pointer;
+}
+.skillhub-back:hover, .skillhub-text-action:hover { color: var(--cdx-ink); }
+.skillhub-heading { display: flex; flex-wrap: wrap; align-items: end; justify-content: space-between; gap: 14px 20px; margin-top: 20px; }
+.skillhub-heading h1 { margin: 0; font-size: clamp(32px, 4vw, 47px); font-weight: 650; letter-spacing: -.06em; line-height: 1.05; }
+.skillhub-heading p { margin: 10px 0 0; font-size: 14px; line-height: 1.55; color: var(--cdx-muted); }
+.skillhub-connection { display: flex; align-items: center; gap: 10px; color: var(--cdx-muted); font-size: 12px; }
+.skillhub-connection > span { display: inline-flex; align-items: center; gap: 5px; }
+.skillhub-nav { display: flex; gap: clamp(14px, 3vw, 30px); border-bottom: 1px solid var(--cdx-border); }
+.skillhub-nav button {
+  display: inline-flex;
+  align-items: center;
+  gap: 7px;
+  position: relative;
+  min-height: 41px;
+  padding: 1px 4px 11px;
+  border: 0;
+  background: transparent;
+  color: var(--cdx-muted);
+  font: inherit;
+  font-size: 14px;
+  white-space: nowrap;
+  cursor: pointer;
+}
+.skillhub-nav button:hover, .skillhub-nav button[aria-current] { color: var(--cdx-ink); }
+.skillhub-nav button[aria-current] { font-weight: 650; }
+.skillhub-nav button[aria-current]::after { content: ""; position: absolute; inset: auto 0 -1px; height: 2px; background: var(--cdx-ink); border-radius: 2px; }
+.skillhub-listbar { min-height: 60px; display: flex; flex-wrap: wrap; align-items: center; justify-content: space-between; gap: 10px; padding-block: 8px; }
+.skillhub-segments { display: inline-flex; gap: 4px; padding: 3px; background: var(--cdx-tint); border-radius: 9px; }
+.skillhub-segments button { min-width: 48px; min-height: 30px; padding: 4px 10px; border: 0; border-radius: 7px; background: transparent; color: var(--cdx-muted); font: inherit; font-size: 13px; cursor: pointer; }
+.skillhub-segments button[aria-pressed="true"] { background: var(--cdx-surface); color: var(--cdx-ink); box-shadow: 0 1px 3px var(--cdx-shadow); font-weight: 600; }
+.skillhub-filters { display: flex; flex-wrap: wrap; align-items: stretch; gap: 8px; margin-bottom: 17px; }
+.skillhub-filters label { flex: 1 1 210px; min-width: 0; min-height: 40px; display: flex; flex-direction: row; align-items: center; gap: 8px; padding: 0 11px; color: var(--cdx-muted); border: 1px solid var(--cdx-border); border-radius: 9px; background: var(--cdx-surface); }
+.skillhub-filters label:focus-within { border-color: var(--cdx-focus); }
+.skillhub-filters input, .skillhub-filters input:focus {
+  width: 100%;
+  min-width: 0;
+  padding: 8px 0;
+  border: 0;
+  outline: 0;
+  box-shadow: none;
+  color: var(--cdx-ink);
+  background: none;
+  font: inherit;
+  font-size: 14px;
+}
+.skillhub-pane select {
+  width: auto;
+  box-sizing: border-box;
+  max-width: 100%;
+  min-height: 39px;
+  padding: 5px 9px;
+  border: 1px solid var(--cdx-border);
+  border-radius: 9px;
+  background: var(--cdx-surface);
+  color: var(--cdx-ink);
+  font: inherit;
+  font-size: 13px;
+}
+.skillhub-filters select { flex: 0 1 auto; min-width: 120px; max-width: min(220px, 100%); }
+.skillhub-pane select:focus-visible, .skillhub-pane input:focus-visible, .skillhub-pane textarea:focus-visible { outline-color: var(--cdx-focus); }
+.skillhub-grid { display: grid; grid-template-columns: repeat(auto-fill, minmax(min(100%, 240px), 1fr)); gap: 12px; }
+.skillhub-record, .skillhub-note {
+  min-width: 0;
+  min-height: 181px;
+  padding: 15px;
+  border: 1px solid var(--cdx-border);
+  border-radius: 14px;
+  background: var(--cdx-surface);
+  color: var(--cdx-ink);
+}
+.skillhub-record { display: flex; flex-direction: column; gap: 8px; text-align: start; font: inherit; cursor: pointer; }
+.skillhub-record:hover { border-color: color-mix(in srgb, var(--cdx-focus) 50%, var(--cdx-border)); box-shadow: 0 3px 12px var(--cdx-shadow); }
+.skillhub-record-top { display: flex; align-items: center; justify-content: space-between; gap: 8px; color: var(--cdx-muted); font-size: 12px; }
+.skillhub-record-icon { display: grid; flex: none; place-items: center; width: 36px; height: 36px; border-radius: 10px; background: var(--cdx-tint); color: var(--cdx-ink); }
+.skillhub-record strong { font-size: 15px; font-weight: 650; line-height: 1.35; overflow-wrap: anywhere; }
+.skillhub-description { color: var(--cdx-muted); font-size: 13px; line-height: 1.5; overflow-wrap: anywhere; display: -webkit-box; -webkit-line-clamp: 2; -webkit-box-orient: vertical; overflow: hidden; }
+.skillhub-record-meta, .skillhub-note footer { display: flex; align-items: center; gap: 9px; width: 100%; margin-top: auto; padding-top: 8px; color: var(--cdx-muted); font-size: 12px; }
+.skillhub-record-meta > span { display: inline-flex; align-items: center; gap: 4px; flex: none; }
+.skillhub-record-meta > span:first-child { display: block; min-width: 0; flex: 1; overflow: hidden; text-overflow: ellipsis; white-space: nowrap; }
+.skillhub-note { min-height: 120px; display: flex; flex-direction: column; }
+.skillhub-note p { margin: 0; white-space: pre-wrap; overflow-wrap: anywhere; font-size: 14px; line-height: 1.65; }
+.skillhub-note footer { justify-content: space-between; }
+.skillhub-note-label, .skillhub-feedback { color: var(--cdx-muted); font-size: 13px; }
+.skillhub-note-form { display: grid; justify-items: start; gap: 8px; margin-bottom: 15px; }
+.skillhub-note-form textarea { box-sizing: border-box; width: min(560px, 100%); min-height: 92px; padding: 11px; resize: vertical; border: 1px solid var(--cdx-border); border-radius: 11px; color: var(--cdx-ink); background: var(--cdx-surface); font: inherit; }
+.skillhub-note-form textarea:focus, .skillhub-connect input:focus { border-color: var(--cdx-focus); box-shadow: none; }
+.skillhub-outline, .skillhub-primary {
+  display: inline-flex;
+  align-items: center;
+  justify-content: center;
+  gap: 6px;
+  min-height: 36px;
+  padding: 6px 10px;
+  border: 1px solid var(--cdx-border);
+  border-radius: 8px;
+  color: var(--cdx-ink);
+  background: var(--cdx-surface);
+  font: inherit;
+  font-size: 13px;
+  white-space: nowrap;
+  cursor: pointer;
+}
+.codex-web .skillhub-primary { border-color: var(--cdx-ink); background: var(--cdx-ink); color: var(--cdx-on-ink); }
+.skillhub-primary:enabled:hover { opacity: .82; }
+.skillhub-outline:enabled:hover { background: var(--cdx-hover); }
+.skillhub-outline:disabled, .skillhub-primary:disabled { opacity: .48; cursor: default; }
+.skillhub-pagination { display: flex; align-items: center; justify-content: end; gap: 8px; margin-top: 18px; font-size: 12px; color: var(--cdx-muted); }
+.skillhub-empty { display: grid; place-items: center; gap: 8px; min-height: 154px; padding: 18px; border: 1px dashed var(--cdx-border); border-radius: 12px; text-align: center; color: var(--cdx-muted); font-size: 14px; }
+.skillhub-empty p { margin: 0; }
+.skillhub-connect { width: min(100%, 465px); box-sizing: border-box; margin: 14px 0 0; padding: 24px; border: 1px solid var(--cdx-border); border-radius: 15px; background: var(--cdx-surface); }
+.skillhub-connect h2 { margin: 15px 0 7px; font-size: 20px; }
+.skillhub-connect p { color: var(--cdx-muted); font-size: 13px; line-height: 1.6; }
+.skillhub-connect form { display: grid; gap: 8px; margin-top: 17px; }
+.skillhub-connect label { color: var(--cdx-ink); font-size: 13px; }
+.skillhub-connect input { width: 100%; box-sizing: border-box; min-height: 40px; padding: 8px 10px; border: 1px solid var(--cdx-border); border-radius: 8px; color: var(--cdx-ink); background: var(--cdx-canvas); font: inherit; }
+.skillhub-connect form > div { display: flex; flex-wrap: wrap; align-items: center; gap: 12px; }
+.skillhub-connect a { font-size: 13px; color: var(--cdx-muted); text-underline-offset: 3px; }
+.skillhub-sheet-backdrop { position: absolute; z-index: 2; inset: 0; display: block; width: 100%; border: 0; background: rgb(12 15 17 / 16%); }
+.skillhub-sheet {
+  position: absolute;
+  z-index: 3;
+  inset: 0 0 0 auto;
+  box-sizing: border-box;
+  width: min(535px, 100%);
+  display: flex;
+  flex-direction: column;
+  min-width: 0;
+  border-inline-start: 1px solid var(--cdx-border);
+  background: var(--cdx-surface);
+  box-shadow: -14px 0 34px var(--cdx-shadow);
+}
+.skillhub-sheet > header { display: flex; align-items: center; gap: 12px; padding: 20px; border-bottom: 1px solid var(--cdx-border); }
+.skillhub-sheet > header > div:nth-child(2) { flex: 1; min-width: 0; }
+.skillhub-sheet h2 { margin: 0; font-size: 19px; overflow-wrap: anywhere; }
+.skillhub-sheet header p { margin: 4px 0 0; font-size: 12px; color: var(--cdx-muted); }
+.skillhub-icon-action { display: grid; place-items: center; width: 34px; height: 34px; flex: none; border: 0; border-radius: 8px; color: var(--cdx-muted); background: transparent; cursor: pointer; }
+.skillhub-icon-action:hover { background: var(--cdx-hover); }
+.codex-web .skillhub-icon-action:focus-visible { outline: 1px solid var(--cdx-focus); outline-offset: 2px; }
+.skillhub-sheet-body { flex: 1; min-height: 0; overflow: auto; padding: 18px 20px; }
+.skillhub-detail-description { margin: 0 0 16px; overflow-wrap: anywhere; color: var(--cdx-muted); font-size: 14px; line-height: 1.6; }
+.skillhub-sheet > footer { display: flex; justify-content: end; gap: 7px; flex-wrap: wrap; padding: 12px 16px; border-top: 1px solid var(--cdx-border); }
+.skillhub-sheet > footer:empty { display: none; }
+.skillhub-version-bar { display: flex; flex-wrap: wrap; align-items: center; justify-content: space-between; gap: 7px; padding-bottom: 10px; border-bottom: 1px solid var(--cdx-border); }
+.skillhub-version-bar [role="group"] { display: flex; gap: 6px; }
+.skillhub-version-bar button { padding: 6px 8px; border: 0; border-radius: 7px; color: var(--cdx-muted); background: transparent; font: inherit; font-size: 13px; cursor: pointer; }
+.skillhub-version-bar button[aria-pressed="true"] { background: var(--cdx-hover); color: var(--cdx-ink); }
+.skillhub-markdown, .skillhub-agent-config { font-size: 14px; line-height: 1.67; overflow-wrap: anywhere; }
+.skillhub-markdown h1 { font-size: 22px; }
+.skillhub-markdown h2 { font-size: 18px; }
+.skillhub-markdown pre { overflow: auto; padding: 10px; border-radius: 8px; background: var(--cdx-canvas); }
+.skillhub-markdown table { display: block; overflow: auto; }
+.skillhub-markdown a { color: var(--cdx-ink); text-underline-offset: 3px; }
+.skillhub-file-list, .skillhub-agent-config ul { padding: 0; list-style: none; }
+.skillhub-file-list li, .skillhub-agent-config li { display: flex; align-items: center; gap: 8px; min-width: 0; padding: 7px 0; border-bottom: 1px solid var(--cdx-border); font-size: 13px; overflow-wrap: anywhere; }
+.skillhub-file-list svg, .skillhub-agent-config li svg { flex: none; color: var(--cdx-muted); }
+.skillhub-agent-config h3 { font-size: 14px; margin: 14px 0 5px; }
+.skillhub-agent-config p { margin: 0; color: var(--cdx-muted); white-space: pre-wrap; }
+@media (max-width: 720px) {
+  .skillhub-content { padding: 17px 14px 23px; scrollbar-gutter: auto; }
+  .skillhub-header { padding-bottom: 15px; }
+  .skillhub-heading { margin-top: 13px; }
+  .skillhub-nav { gap: 15px; }
+  .skillhub-nav button { font-size: 13px; }
+  .skillhub-filters label { flex-basis: 100%; }
+  .skillhub-filters select { flex: 1 1 120px; max-width: 100%; }
+  .skillhub-filters input, .skillhub-filters input:focus { font-size: 16px; }
+}

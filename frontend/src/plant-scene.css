@@ -1,0 +1,39 @@
+.cdx-plant-scene {
+  position: absolute;
+  z-index: -1;
+  inset: auto -12px -64px auto;
+  width: clamp(252px, min(33cqw, 40dvh), 440px);
+  height: auto;
+  max-width: none;
+  opacity: 0;
+  pointer-events: none;
+  user-select: none;
+  transition: opacity 520ms ease;
+}
+.cdx-plant-light {
+  mix-blend-mode: multiply;
+  /* Lift the original #f3f6f8 paper to white so it disappears in Multiply. */
+  filter: brightness(1.05);
+}
+.cdx-plant-dark { mix-blend-mode: screen; }
+.codex-web[data-theme="light"] .cdx-plant-light,
+.codex-web[data-theme="dark"] .cdx-plant-dark { opacity: var(--cdx-scene-opacity, .92); }
+.cdx-main[data-empty="false"] .cdx-plant-scene {
+  --cdx-scene-opacity: .44;
+}
+
+@container (min-width: 1180px) {
+  .cdx-main[data-empty="false"] .cdx-plant-scene {
+    --cdx-scene-opacity: .64;
+  }
+}
+@media (max-width: 720px), (max-height: 640px) {
+  .cdx-plant-scene {
+    --cdx-scene-opacity: .76;
+    inset: auto -12px -33px auto;
+    width: clamp(183px, 54cqw, 242px);
+  }
+}
+@media (prefers-reduced-motion: reduce) {
+  .cdx-plant-scene { transition: none; }
+}

@@ -1,0 +1,198 @@
+from __future__ import annotations
+
+import os
+from dataclasses import dataclass
+from pathlib import Path
+
+
+def _csv(name: str, default: str) -> tuple[str, ...]:
+    return tuple(item.strip() for item in os.getenv(name, default).split(",") if item.strip())
+
+
+def _bool(name: str, default: bool) -> bool:
+    raw = os.getenv(name)
+    if raw is None:
+        return default
+    return raw.strip().lower() in {"1", "true", "yes", "on"}
+
+
+@dataclass(frozen=True)
+class Settings:
+    environment_preparation_enabled: bool = _bool("SKILLGO_ENVIRONMENT_PREPARATION_ENABLED", False)
+    environment_base_image: str = os.getenv("SKILLGO_ENVIRONMENT_BASE_IMAGE", "")
+    environment_minimal_base_image: str = os.getenv("SKILLGO_ENVIRONMENT_MINIMAL_BASE_IMAGE", "")
+    environment_queue_wait_seconds: int = int(os.getenv("SKILLGO_ENVIRONMENT_QUEUE_WAIT_SECONDS", "3600"))
+    environment_build_seconds: int = int(os.getenv("SKILLGO_ENVIRONMENT_BUILD_SECONDS", "900"))
+    environment: str = os.getenv("SKILLGO_ENVIRONMENT", "development")
+    database_url: str = os.getenv(
+        "SKILLGO_DATABASE_URL", "sqlite:///./data/skillgo.db"
+    )
+    storage_root: Path = Path(os.getenv("SKILLGO_STORAGE_ROOT", "./storage"))
+    workflow_auto_delivery_version_ids: tuple[str, ...] = _csv("SKILLGO_WORKFLOW_AUTO_DELIVERY_VERSION_IDS", "")
+    durable_checkpoints_enabled: bool = os.getenv("SKILLGO_DURABLE_CHECKPOINTS_ENABLED", "false").lower() == "true"
+    jwt_secret: str = os.getenv(
+        "SKILLGO_JWT_SECRET", "development-only-change-this-secret"
+    )
+    access_token_minutes: int = int(os.getenv("SKILLGO_ACCESS_TOKEN_MINUTES", "480"))
+    cors_origins: tuple[str, ...] = _csv(
+        "SKILLGO_CORS_ORIGINS", "http://localhost:5173"
+    )
+    bootstrap_email: str | None = os.getenv("SKILLGO_BOOTSTRAP_EMAIL")
+    bootstrap_password: str | None = os.getenv("SKILLGO_BOOTSTRAP_PASSWORD")
+    bootstrap_name: str = os.getenv("SKILLGO_BOOTSTRAP_NAME", "SkillGo Owner")
+    max_upload_bytes: int = int(os.getenv("SKILLGO_MAX_UPLOAD_BYTES", str(50 * 1024 * 1024)))
+    max_uncompressed_bytes: int = int(
+        os.getenv("SKILLGO_MAX_UNCOMPRESSED_BYTES", str(250 * 1024 * 1024))
+    )
+    max_archive_files: int = int(os.getenv("SKILLGO_MAX_ARCHIVE_FILES", "500"))
+    max_run_input_bytes: int = int(os.getenv("SKILLGO_MAX_RUN_INPUT_BYTES", str(512 * 1024)))
+    context_max_messages: int = int(os.getenv("SKILLGO_CONTEXT_MAX_MESSAGES", "20"))
+    context_max_chars: int = int(os.getenv("SKILLGO_CONTEXT_MAX_CHARS", "30000"))
+    conversation_lock_seconds: int = int(os.getenv("SKILLGO_CONVERSATION_LOCK_SECONDS", "180"))
+    workspace_max_file_bytes: int = int(
+        os.getenv("SKILLGO_WORKSPACE_MAX_FILE_BYTES", str(10 * 1024 * 1024))
+    )
+    workspace_max_files: int = int(os.getenv("SKILLGO_WORKSPACE_MAX_FILES", "30"))
+    workspace_extract_max_chars: int = int(
+        os.getenv("SKILLGO_WORKSPACE_EXTRACT_MAX_CHARS", "200000")
+    )
+    workspace_context_max_chars: int = int(
+        os.getenv("SKILLGO_WORKSPACE_CONTEXT_MAX_CHARS", "40000")
+    )
+    attachment_analysis_concurrency: int = int(
+        os.getenv("SKILLGO_ATTACHMENT_ANALYSIS_CONCURRENCY", "3")
+    )
+    attachment_analysis_total_timeout_seconds: int = int(
+        os.getenv("SKILLGO_ATTACHMENT_ANALYSIS_TOTAL_TIMEOUT_SECONDS", "900")
+    )
+    model_base_url: str | None = os.getenv("SKILLGO_MODEL_BASE_URL")
+    model_api_key: str | None = os.getenv("SKILLGO_MODEL_API_KEY")
+    model_name: str | None = os.getenv("SKILLGO_MODEL_NAME")
+    model_timeout_seconds: float = float(os.getenv("SKILLGO_MODEL_TIMEOUT_SECONDS", "120"))
+    model_connect_timeout_seconds: float = float(
+        os.getenv("SKILLGO_MODEL_CONNECT_TIMEOUT_SECONDS", "15")
+    )
+    model_first_chunk_timeout_seconds: float = float(
+        os.getenv("SKILLGO_MODEL_FIRST_CHUNK_TIMEOUT_SECONDS", "600")
+    )
+    model_stream_stall_timeout_seconds: float = float(
+        os.getenv("SKILLGO_MODEL_STREAM_STALL_TIMEOUT_SECONDS", "600")
+    )
+    # Attachment analysis (vision/OCR) is a single non-streaming POST: even
+    # when the overall model budget is unlimited (model_timeout_seconds=0,
+    # reserved for long streaming generations), a hung attachment request
+    # must never block a task forever. Read timeout = wait for the response
+    # body; keep it generous so slow-but-alive services are never killed.
+    # Defaults: images measured ~60s in production (10x margin); document
+    # parsing (MinerU on large scanned PDFs) is the heaviest legitimate call.
+    attachment_vision_timeout_seconds: float = float(
+        os.getenv("SKILLGO_ATTACHMENT_VISION_TIMEOUT_SECONDS", "600")
+    )
+    attachment_document_timeout_seconds: float = float(
+        os.getenv("SKILLGO_ATTACHMENT_DOCUMENT_TIMEOUT_SECONDS", "1800")
+    )
+    skill_analysis_timeout_seconds: float = float(
+        os.getenv("SKILLGO_SKILL_ANALYSIS_TIMEOUT_SECONDS", "45")
+    )
+    conversation_turn_stale_seconds: int = int(
+        os.getenv("SKILLGO_CONVERSATION_TURN_STALE_SECONDS", "3600")
+    )
+    model_temperature: float = float(os.getenv("SKILLGO_MODEL_TEMPERATURE", "0.2"))
+    model_json_mode: bool = _bool("SKILLGO_MODEL_JSON_MODE", True)
+    model_native_tools: bool = _bool("SKILLGO_MODEL_NATIVE_TOOLS", True)
+    model_tls_verify: bool = _bool("SKILLGO_MODEL_TLS_VERIFY", True)
+    sandbox_worker_enabled: bool = _bool("SKILLGO_SANDBOX_WORKER_ENABLED", False)
+    sandbox_runtime: str = os.getenv("SKILLGO_SANDBOX_RUNTIME", "runsc")
+    sandbox_image: str = os.getenv(
+        "SKILLGO_SANDBOX_IMAGE", "skillgo/sandbox-runtime:local"
+    )
+    sandbox_poll_seconds: float = float(os.getenv("SKILLGO_SANDBOX_POLL_SECONDS", "1"))
+    sandbox_worker_lease_seconds: int = int(
+        os.getenv("SKILLGO_SANDBOX_WORKER_LEASE_SECONDS", "90")
+    )
+    sandbox_worker_heartbeat_seconds: int = int(
+        os.getenv("SKILLGO_SANDBOX_WORKER_HEARTBEAT_SECONDS", "15")
+    )
+    sandbox_worker_max_attempts: int = int(
+        os.getenv("SKILLGO_SANDBOX_WORKER_MAX_ATTEMPTS", "3")
+    )
+    sandbox_job_timeout_seconds: int = int(
+        # 0 disables the task wall-clock budget; runaway protection still
+        # relies on the turn cap and idle checks.
+        os.getenv("SKILLGO_SANDBOX_JOB_TIMEOUT_SECONDS", "0")
+    )
+    sandbox_command_timeout_seconds: int = int(
+        # Default and clamp ceiling for one sandbox command. Raised to 3000
+        # (2026-09-24) because large drawing-check batches legitimately need
+        # ~30-45 min; resumable batch scripts remain the preferred pattern.
+        os.getenv("SKILLGO_SANDBOX_COMMAND_TIMEOUT_SECONDS", "3000")
+    )
+    sandbox_tool_inline_bytes: int = int(
+        # Recent command/run_python/verifier results up to this size stay
+        # fully inline (two-tier pruning, with a larger recent
+        # tier); larger results are persisted to tool-results/ and replaced by
+        # a head+tail excerpt. Older exchanges are dropped wholesale by
+        # project_context. Default 52 KiB.
+        os.getenv("SKILLGO_SANDBOX_TOOL_INLINE_BYTES", str(52 * 1024))
+    )
+    # A reasoning turn may now contain several native tool calls. Keep the
+    # model-turn budget separate from the sandbox-operation budget so a useful
+    # batch is not reported as several rounds of "thinking".
+    # 0 disables the caps; complex Skills may legitimately need more than
+    # a hundred reasoning turns.
+    sandbox_max_agent_turns: int = int(
+        os.getenv(
+            "SKILLGO_SANDBOX_MAX_AGENT_TURNS",
+            os.getenv("SKILLGO_SANDBOX_MAX_AGENT_STEPS", "300"),
+        )
+    )
+    sandbox_max_agent_tool_calls: int = int(
+        os.getenv("SKILLGO_SANDBOX_MAX_AGENT_TOOL_CALLS", "480")
+    )
+    sandbox_memory: str = os.getenv("SKILLGO_SANDBOX_MEMORY", "768m")
+    sandbox_nano_cpus: int = int(os.getenv("SKILLGO_SANDBOX_NANO_CPUS", "1000000000"))
+    sandbox_pids_limit: int = int(os.getenv("SKILLGO_SANDBOX_PIDS_LIMIT", "128"))
+    sandbox_max_artifact_bytes: int = int(
+        os.getenv("SKILLGO_SANDBOX_MAX_ARTIFACT_BYTES", str(500 * 1024 * 1024))
+    )
+    context_observability_enabled: bool = _bool("SKILLGO_CONTEXT_OBSERVABILITY", False)
+    artifact_delivery_only: bool = _bool("SKILLGO_ARTIFACT_DELIVERY_ONLY", False)
+    delivery_only_skill_ids: tuple[str, ...] = tuple(
+        value.strip() for value in os.getenv("SKILLGO_DELIVERY_ONLY_SKILL_IDS", "").split(',') if value.strip()
+    )
+    platform_document_tools_enabled: bool = _bool(
+        "SKILLGO_PLATFORM_DOCUMENT_TOOLS_ENABLED", False
+    )
+    agent_run_success_detail_days: int = int(
+        os.getenv("SKILLGO_AGENT_RUN_SUCCESS_DETAIL_DAYS", "7")
+    )
+    agent_run_failure_detail_days: int = int(
+        os.getenv("SKILLGO_AGENT_RUN_FAILURE_DETAIL_DAYS", "30")
+    )
+    agent_run_cleanup_interval_seconds: int = int(
+        os.getenv("SKILLGO_AGENT_RUN_CLEANUP_INTERVAL_SECONDS", "3600")
+    )
+    storage_retention_days: int = int(
+        os.getenv("SKILLGO_STORAGE_RETENTION_DAYS", "15")
+    )
+    storage_cleanup_interval_seconds: int = int(
+        os.getenv("SKILLGO_STORAGE_CLEANUP_INTERVAL_SECONDS", "3600")
+    )
+    storage_orphan_grace_hours: int = int(
+        os.getenv("SKILLGO_STORAGE_ORPHAN_GRACE_HOURS", "24")
+    )
+
+
+settings = Settings()
+
+if settings.sandbox_worker_heartbeat_seconds >= settings.sandbox_worker_lease_seconds:
+    raise RuntimeError(
+        "SKILLGO_SANDBOX_WORKER_HEARTBEAT_SECONDS must be lower than "
+        "SKILLGO_SANDBOX_WORKER_LEASE_SECONDS"
+    )
+
+if settings.storage_retention_days < 1:
+    raise RuntimeError("SKILLGO_STORAGE_RETENTION_DAYS must be at least 1")
+
+if settings.environment == "production" and settings.jwt_secret.startswith("development-"):
+    raise RuntimeError("SKILLGO_JWT_SECRET must be changed in production")

@@ -1,0 +1,93 @@
+name: codex-standalone
+
+services:
+  codex-independent:
+    image: codex-standalone-portal:0.2.35
+    command: ["uvicorn", "app.codex_web:app", "--host", "0.0.0.0", "--port", "8000", "--workers", "1", "--timeout-graceful-shutdown", "25"]
+    user: "10001:10001"
+    group_add: ["${CODEX_DOCKER_GID:-999}"]
+    restart: unless-stopped
+    read_only: true
+    cpus: 1
+    mem_limit: 1g
+    pids_limit: 128
+    cap_drop: [ALL]
+    security_opt: ["no-new-privileges:true"]
+    tmpfs: ["/tmp:rw,nosuid,nodev,noexec,size=64m"]
+    environment:
+      CODEX_AUTH_URL: ${CODEX_AUTH_URL:?Set the portal identity endpoint}
+      CODEX_METADATA_DSN: ${CODEX_METADATA_DSN:-}
+      CODEX_CAS_PUBLIC_ORIGIN: ${CODEX_CAS_PUBLIC_ORIGIN:-}
+      CODEX_PROJECT_DIRECTORY_ORIGIN: ${CODEX_PROJECT_DIRECTORY_ORIGIN:-}
+      CODEX_CAS_BASE_URL: ${CODEX_CAS_BASE_URL:-https://cas.china-tcc.com/cas}
+      CODEX_CAS_CREATOR: ${CODEX_CAS_CREATOR:-yuanjiaju}
+      CODEX_CAS_ACCOUNT_LINKS: ${CODEX_CAS_ACCOUNT_LINKS:-}
+      CODEX_EXPLORE_APPS: ${CODEX_EXPLORE_APPS:-}
+      CODEX_INFERENCE_NETWORK: codex-inference
+      CODEX_WORKSPACE_IMAGE: ${CODEX_WORKSPACE_IMAGE:-codex-standalone-workspace:0.174.0-office.1}
+      CODEX_WORKSPACE_PREFIX: ${CODEX_WORKSPACE_PREFIX:-codex-workspace-}
+      CODEX_MAX_SANDBOXES: ${CODEX_MAX_SANDBOXES:-4}
+      CODEX_COMMAND_SLOT_VOLUME: ${CODEX_COMMAND_SLOT_VOLUME:-codex-standalone-command-slots}
+      CODEX_COMMAND_PROXY: http://codex-command-proxy:3128
+      CODEX_OFFICE_PREVIEW_URL: http://codex-office-preview:8080/render
+      CODEX_VISION_CHAT_URL: ${CODEX_VISION_CHAT_URL:-}
+      CODEX_VISION_MODEL: ${CODEX_VISION_MODEL:-}
+      CODEX_SKILLHUB_URL: ${CODEX_SKILLHUB_URL:-}
+    volumes:
+      - /var/run/docker.sock:/var/run/docker.sock
+      - ${CODEX_PROVIDER_FILE:?Set the Codex-only provider file}:/etc/codex/provider.json:ro
+      - portal-state:/var/lib/codex-portal
+      - command-slots:/var/lib/codex-command-slots
+      - type: bind
+        source: ${CODEX_HISTORY_VOLUME_ROOT:-/var/lib/docker/volumes}
+        target: /var/lib/codex-volumes
+        read_only: true
+        bind:
+          create_host_path: false
+    networks:
+      identity:
+      egress:
+      preview:
+      inference:
+        aliases: [codex-model]
+
+  codex-office-preview:
+    image: codex-office-preview:0.1.0
+    init: true
+    restart: unless-stopped
+    read_only: true
+    cpus: 1
+    mem_limit: 768m
+    pids_limit: 64
+    cap_drop: [ALL]
+    security_opt: ["no-new-privileges:true"]
+    tmpfs: ["/tmp:rw,nosuid,nodev,noexec,size=192m,mode=1777"]
+    networks: [preview]
+
+  codex-command-proxy:
+    image: codex-command-proxy:0.1.0
+    restart: unless-stopped
+    read_only: true
+    cpus: 0.5
+    mem_limit: 256m
+    pids_limit: 64
+    cap_drop: [ALL]
+    security_opt: ["no-new-privileges:true"]
+    tmpfs: ["/tmp:rw,nosuid,nodev,noexec,size=32m,mode=1777"]
+    networks: [inference, egress]
+
+networks:
+  identity:
+    external: true
+    name: ${CODEX_IDENTITY_NETWORK:?Set the portal identity network}
+  egress:
+  preview:
+    internal: true
+  inference:
+    name: codex-inference
+    internal: true
+
+volumes:
+  portal-state:
+  command-slots:
+    name: ${CODEX_COMMAND_SLOT_VOLUME:-codex-standalone-command-slots}

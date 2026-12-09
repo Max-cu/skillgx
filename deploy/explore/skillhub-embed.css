@@ -1,0 +1,74 @@
+:root {
+  color-scheme: light;
+  --canvas: transparent;
+  background: transparent;
+  scrollbar-width: thin;
+}
+
+:root body { background: transparent; min-width: 0; }
+.site-header .brand,
+.site-header .account-actions,
+.auth-header { display: none; }
+.site-header { height: auto; min-height: 56px; }
+.site-header .header-inner {
+  grid-template-columns: minmax(0, 1fr) auto;
+  min-height: 56px;
+  padding-inline: clamp(20px, 3.5vw, 48px);
+}
+.site-header .main-nav { flex-wrap: wrap; gap: clamp(12px, 2vw, 26px); }
+.site-header .header-actions { flex-wrap: wrap; gap: 12px; }
+@media (min-width: 760px) {
+  .site-header .header-inner {
+    grid-template-columns: minmax(0, 1fr) auto minmax(0, 1fr);
+    padding-inline: 68px;
+  }
+  .site-header .main-nav { grid-column: 2; justify-content: center; }
+  .site-header .header-actions { grid-column: 3; justify-self: end; white-space: nowrap; }
+}
+.main-shell .main-content { padding-inline: clamp(20px, 3.5vw, 48px); }
+.main-content .hero { padding-block: clamp(36px, 6vh, 64px) clamp(32px, 5vh, 52px); }
+.main-content .hero h1 { font-size: clamp(30px, 4vw, 46px); }
+.catalog-section :is(.category-tabs, .library-switch) { flex-wrap: wrap; gap: 10px clamp(14px, 2vw, 26px); }
+
+@media (max-width: 1040px) {
+  .main-content .skill-grid { grid-template-columns: repeat(2, minmax(0, 1fr)); }
+}
+
+@media (prefers-color-scheme: dark) {
+  :root {
+    color-scheme: dark;
+    --ink: #f3f6f8;
+    --muted: #aab4bd;
+    --subtle: #9aa7b2;
+    --line: #2b3137;
+    --surface: #15181b;
+    --accent: #a1c0e8;
+    --accent-hover: #c7dbf4;
+    --hub-inset: #1e2327;
+    --hub-on-accent: #122131;
+  }
+
+  :root :is(.skill-card, .search-box, .surface-panel, .modal, .modal-header, .note-board,
+      .api-card, .empty-state, .skeleton-card, .secondary-btn, .field input, .field textarea, .field select) {
+    background: var(--surface);
+    border-color: var(--line);
+    color: var(--ink);
+  }
+
+  :root :is(.skill-card:hover, .secondary-btn:hover, .markdown-code, .markdown-quote,
+      .markdown-table th, .source-file-bar, .card-tags button, .search-box kbd) {
+    background: var(--hub-inset);
+    border-color: var(--line);
+    color: var(--ink);
+  }
+
+  :root :is(.main-nav button, .hero h1 > span, .markdown-quote p, .card-author, .detail-facts) {
+    color: var(--muted);
+  }
+
+  :root :is(.main-nav .active, .library-switch .active, .category-tabs .active) { color: var(--ink); }
+  :root .primary-btn { background: var(--accent); color: var(--hub-on-accent); }
+  :root .primary-btn:hover { background: var(--accent-hover); color: var(--hub-on-accent); }
+  :root .note-board { outline-color: var(--line); box-shadow: none; }
+  :root .skill-card:hover { border-color: #465462; }
+}

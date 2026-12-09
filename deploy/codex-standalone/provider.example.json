@@ -1,0 +1,10 @@
+{
+  "model": "deepseek-v4.1-flash-1017",
+  "chat_completions_url": "https://provider.example.invalid/v1/chat/completions",
+  "api_key": "replace-with-your-model-key",
+  "context_tokens": 1048576,
+  "native_image_input": true,
+  "chat_template_kwargs": {
+    "thinking": true
+  }
+}

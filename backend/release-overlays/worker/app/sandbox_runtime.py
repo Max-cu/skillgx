@@ -1,0 +1,713 @@
+from __future__ import annotations
+
+import asyncio
+import io
+import json
+import logging
+import tarfile
+import time
+from dataclasses import dataclass
+from pathlib import PurePosixPath
+from typing import Iterable
+
+import docker
+from docker.errors import DockerException, ImageNotFound, NotFound
+from requests.exceptions import RequestException
+
+from .config import settings
+from .command_output import CAPTURE_PROGRAM, INLINE_OUTPUT_BYTES, decode_capture
+
+
+WORKSPACE_ROOT = PurePosixPath("/workspace")
+logger = logging.getLogger(__name__)
+
+# GNU coreutils timeout(1) exit codes when it had to terminate the child.
+TIMEOUT_TERM_EXIT_CODE = 124
+TIMEOUT_KILL_EXIT_CODE = 137
+TIMEOUT_KILL_GRACE_SECONDS = 5
+# Outer wall-clock guard beyond the in-container deadline: docker exec
+# transport itself must answer within this grace period or the sandbox is
+# considered wedged and destroyed (distinct from a normal command timeout).
+COMMAND_TRANSPORT_GRACE_SECONDS = 30
+# Effective ceiling for one sandbox write. Must stay just above the 8 MiB
+# command-output cap so every command result the runtime can return also fits
+# in the tool-result persistence file (the old 256 KiB write cap created a
+# fatal dead zone for 256 KiB-8 MiB outputs).
+MAX_WRITE_BYTES = 9 * 1024 * 1024
+# Raw bytes per chunk; base64 (~350 KiB) stays under the 384 KiB ceiling for
+# internal allow_large_arguments argv items.
+WRITE_CHUNK_BYTES = 256 * 1024
+
+
+def wrap_argv_with_timeout(argv: list[str], timeout: int) -> list[str]:
+    """Bound argv with in-container coreutils timeout(1).
+
+    The child is killed at the deadline while the sandbox container and
+    /workspace stay alive, turning a slow command into an ordinary exit
+    status the agent can recover from instead of losing the whole sandbox.
+    """
+
+    if timeout <= 0:
+        return list(argv)
+    return ["timeout", f"--kill-after={TIMEOUT_KILL_GRACE_SECONDS}",
+            str(int(timeout)), *argv]
+
+
+def exit_means_timeout(exit_code: int, elapsed_seconds: float, timeout: int) -> bool:
+    if timeout <= 0:
+        return False
+    if exit_code == TIMEOUT_TERM_EXIT_CODE:
+        return True
+    # 137 is ambiguous (KILL after grace vs. external OOM kill); only treat
+    # it as a timeout when the process actually ran up to the deadline.
+    return exit_code == TIMEOUT_KILL_EXIT_CODE and elapsed_seconds >= timeout - 1
+
+
+class SandboxRuntimeError(RuntimeError):
+    def __init__(self, code: str, message: str) -> None:
+        super().__init__(message)
+        self.code = code
+
+
+@dataclass(frozen=True)
+class SandboxCommandResult:
+    exit_code: int
+    stdout: str
+    stderr: str
+    timed_out: bool = False
+    # Measured wall-clock of the exec, reported to the agent so it can
+    # distinguish "died instantly" (bad args/missing dependency) from
+    # "died mid-work" (killed/resource exhaustion).
+    elapsed_seconds: float = 0.0
+    output_files: dict[str, str] | None = None
+    output_bytes: dict[str, int] | None = None
+    output_excerpt: bool = False
+
+
+def _workspace_path(value: str, *, allow_root: bool = True) -> str:
+    path = PurePosixPath(value)
+    if not path.is_absolute():
+        path = WORKSPACE_ROOT / path
+    if ".." in path.parts or not path.is_relative_to(WORKSPACE_ROOT):
+        raise SandboxRuntimeError("SANDBOX_PATH_DENIED", "Path must stay inside /workspace")
+    if not allow_root and path == WORKSPACE_ROOT:
+        raise SandboxRuntimeError("SANDBOX_PATH_DENIED", "A file path is required")
+    return str(path)
+
+
+def _decode(value: bytes | None) -> str:
+    return (value or b"").decode("utf-8", errors="replace")
+
+
+class DockerSandbox:
+    """One short-lived gVisor container for one workflow job.
+
+    The trusted Worker owns the Docker socket. The untrusted sandbox never sees
+    that socket, database credentials, model credentials, or another tenant's
+    files.
+    """
+
+    def __init__(
+        self,
+        client: docker.DockerClient,
+        *,
+        job_id: str,
+        execution_id: str | None = None,
+        network_enabled: bool = False,
+        image_id: str | None = None,
+    ) -> None:
+        self.client = client
+        self.job_id = job_id
+        self.execution_id = execution_id or job_id
+        self.network_enabled = network_enabled
+        self.image = image_id or settings.sandbox_image
+        self.container = None
+        self.volume = None
+        # Immutable Skill package content is provisioned by the platform and
+        # must never be counted against workspace snapshot limits (a single
+        # asset-rich skill can ship >10k files). The exact zip-member paths are
+        # re-staged after a restore/handover instead of being snapshotted.
+        self.immutable_workspace_paths: frozenset[str] = frozenset()
+        # {absolute archive path: zip bytes} and [(archive_path, extract_root)]
+        # populated after the fresh-run package extraction, used to re-provision
+        # the same immutable files on restored/replaced sandboxes.
+        self.provisioned_packages: dict[str, bytes] = {}
+        self.provisioned_extractions: list[tuple[str, str]] = []
+        # Async callable(sandbox) -> None set by the Worker. User inputs under
+        # /workspace/input are platform-provisioned and immutable, so snapshots
+        # exclude them; the hook re-reads the originals from object storage and
+        # re-stages them on a restored/replaced sandbox (lazy: bytes are only
+        # read when a restore actually happens, not held for the whole run).
+        self.provision_inputs = None
+
+    def start(self) -> None:
+        try:
+            self.volume = self.client.volumes.create(
+                name=f"skillgo-workspace-{self.execution_id}",
+                labels={
+                    "skillgo.workspace": "true",
+                    "skillgo.job_id": self.job_id,
+                    "skillgo.execution_id": self.execution_id,
+                },
+            )
+        except DockerException as exc:
+            raise SandboxRuntimeError(
+                "SANDBOX_WORKSPACE_FAILED", f"Could not create isolated workspace: {exc}"
+            ) from exc
+
+    def _ensure_container(self) -> None:
+        if self.container is not None:
+            return
+        if self.volume is None:
+            raise SandboxRuntimeError("SANDBOX_NOT_RUNNING", "Sandbox workspace is not ready")
+        kwargs = {
+            "image": self.image,
+            "command": ["sleep", "infinity"],
+            "name": f"skillgo-job-{self.execution_id}",
+            "detach": True,
+            "user": "10001:10001",
+            "network_mode": "bridge" if self.network_enabled else "none",
+            "read_only": True,
+            "volumes": {self.volume.name: {"bind": "/workspace", "mode": "rw"}},
+            "tmpfs": {
+                "/tmp": "rw,nosuid,nodev,noexec,size=128m,uid=10001,gid=10001,mode=0700",
+            },
+            "mem_limit": settings.sandbox_memory,
+            "nano_cpus": settings.sandbox_nano_cpus,
+            "pids_limit": settings.sandbox_pids_limit,
+            "cap_drop": ["ALL"],
+            "security_opt": ["no-new-privileges:true"],
+            "environment": {
+                "HOME": "/workspace/home",
+                "PIP_TARGET": "/workspace/deps/python",
+                "PIP_NO_INDEX": "1",
+                "PIP_DISABLE_PIP_VERSION_CHECK": "1",
+                "NPM_CONFIG_OFFLINE": "true",
+                "PYTHONPATH": "/workspace/deps/python",
+                "NPM_CONFIG_CACHE": "/workspace/.npm-cache",
+                "NPM_CONFIG_PREFIX": "/workspace/deps/node",
+                "NODE_PATH": "/workspace/deps/node/lib/node_modules:/workspace/node_modules",
+            },
+            "labels": {
+                "skillgo.sandbox": "true",
+                "skillgo.job_id": self.job_id,
+                "skillgo.execution_id": self.execution_id,
+            },
+        }
+        if settings.sandbox_runtime:
+            kwargs["runtime"] = settings.sandbox_runtime
+        try:
+            self.container = self.client.containers.create(**kwargs)
+            self.container.start()
+        except ImageNotFound as exc:
+            raise SandboxRuntimeError(
+                "SANDBOX_IMAGE_MISSING", f"Sandbox image is unavailable: {self.image}"
+            ) from exc
+        except DockerException as exc:
+            raise SandboxRuntimeError("SANDBOX_START_FAILED", f"Could not start sandbox: {exc}") from exc
+
+    def close(self) -> None:
+        if self.container is not None:
+            try:
+                self.container.remove(force=True)
+            except NotFound:
+                pass
+            except (DockerException, RequestException):
+                logger.exception("Sandbox container cleanup failed job_id=%s execution_id=%s", self.job_id, self.execution_id)
+            finally:
+                self.container = None
+        if self.volume is not None:
+            try:
+                self.volume.remove(force=True)
+            except NotFound:
+                pass
+            except (DockerException, RequestException):
+                logger.exception("Sandbox volume cleanup failed job_id=%s execution_id=%s", self.job_id, self.execution_id)
+            finally:
+                self.volume = None
+
+    def __enter__(self) -> "DockerSandbox":
+        self.start()
+        return self
+
+    def __exit__(self, *_: object) -> None:
+        self.close()
+
+    def put_files(self, files: dict[str, bytes]) -> None:
+        if self.volume is None:
+            raise SandboxRuntimeError("SANDBOX_NOT_RUNNING", "Sandbox workspace is not ready")
+        if self.container is not None:
+            raise SandboxRuntimeError(
+                "SANDBOX_ALREADY_RUNNING", "Initial files must be staged before command execution"
+            )
+        archive = io.BytesIO()
+        with tarfile.open(fileobj=archive, mode="w") as output:
+            for raw_path, data in files.items():
+                absolute = PurePosixPath(_workspace_path(raw_path, allow_root=False))
+                relative = str(absolute.relative_to(WORKSPACE_ROOT))
+                info = tarfile.TarInfo(relative)
+                info.size = len(data)
+                info.mode = 0o600
+                info.uid = 10001
+                info.gid = 10001
+                output.addfile(info, io.BytesIO(data))
+        archive.seek(0)
+        helper = None
+        try:
+            helper = self.client.containers.create(
+                image=self.image,
+                command=["sleep", "infinity"],
+                name=f"skillgo-stage-{self.execution_id}",
+                detach=True,
+                user="0:0",
+                network_mode="none",
+                volumes={self.volume.name: {"bind": "/workspace", "mode": "rw"}},
+                mem_limit="128m",
+                pids_limit=32,
+                cap_drop=["ALL"],
+                cap_add=["CHOWN"],
+                security_opt=["no-new-privileges:true"],
+                labels={
+                    "skillgo.stager": "true",
+                    "skillgo.job_id": self.job_id,
+                    "skillgo.execution_id": self.execution_id,
+                },
+            )
+            helper.start()
+            if not helper.put_archive(str(WORKSPACE_ROOT), archive.getvalue()):
+                raise SandboxRuntimeError("SANDBOX_UPLOAD_FAILED", "Sandbox rejected uploaded files")
+            ownership = helper.exec_run(
+                ["chown", "-R", "10001:10001", "/workspace"],
+                user="0:0",
+            )
+            if ownership.exit_code != 0:
+                raise SandboxRuntimeError("SANDBOX_UPLOAD_FAILED", "Could not secure workspace ownership")
+        except DockerException as exc:
+            raise SandboxRuntimeError("SANDBOX_UPLOAD_FAILED", f"Could not upload files: {exc}") from exc
+        finally:
+            if helper is not None:
+                try:
+                    helper.remove(force=True)
+                except DockerException:
+                    pass
+
+    async def command(
+        self,
+        argv: list[str],
+        *,
+        cwd: str = "/workspace",
+        timeout_seconds: int | None = None,
+        allow_large_arguments: bool = False,
+    ) -> SandboxCommandResult:
+        self._ensure_container()
+        max_argument_chars = 384 * 1024 if allow_large_arguments else 4096
+        if (
+            not argv
+            or len(argv) > 64
+            or any(
+                not isinstance(item, str) or len(item) > max_argument_chars
+                for item in argv
+            )
+        ):
+            max_actual_chars = max(
+                (len(item) for item in argv if isinstance(item, str)),
+                default=0,
+            )
+            raise SandboxRuntimeError(
+                "SANDBOX_COMMAND_INVALID",
+                (
+                    "Command argv is invalid "
+                    f"(items={len(argv)}, max_argument_chars={max_actual_chars}, "
+                    f"allowed={max_argument_chars})"
+                ),
+            )
+        workdir = _workspace_path(cwd)
+        budget = settings.sandbox_command_timeout_seconds
+        timeout = int(timeout_seconds if timeout_seconds is not None else budget)
+        timeout = min(max(timeout or budget, 1), budget) if budget > 0 else max(timeout, 0)
+        bounded_argv = wrap_argv_with_timeout(argv, timeout)
+        captured_argv = ["python3", "-I", "-c", CAPTURE_PROGRAM, str(INLINE_OUTPUT_BYTES), *bounded_argv]
+
+        def execute() -> object:
+            return self.container.exec_run(
+                captured_argv,
+                workdir=workdir,
+                user="10001:10001",
+                demux=True,
+                environment={"HOME": "/tmp", "NODE_PATH": "/usr/local/lib/node_modules"},
+            )
+
+        started = time.monotonic()
+        try:
+            result = await asyncio.wait_for(
+                asyncio.to_thread(execute),
+                timeout=timeout + COMMAND_TRANSPORT_GRACE_SECONDS if timeout > 0 else None,
+            )
+        except TimeoutError as exc:
+            # Only a wedged docker exec transport reaches here; a normal
+            # command deadline is enforced inside the container without
+            # destroying it. A wedged transport leaves the exec state unknown,
+            # so the sandbox is still recycled for safety.
+            self.close()
+            raise SandboxRuntimeError(
+                "SANDBOX_COMMAND_TIMEOUT",
+                f"Command transport exceeded {timeout + COMMAND_TRANSPORT_GRACE_SECONDS} seconds; sandbox was destroyed",
+            ) from exc
+        except DockerException as exc:
+            raise SandboxRuntimeError("SANDBOX_COMMAND_FAILED", f"Command transport failed: {exc}") from exc
+        elapsed = time.monotonic() - started
+        stdout, stderr = result.output if isinstance(result.output, tuple) else (result.output, b"")
+        if result.exit_code != 0:
+            return SandboxCommandResult(int(result.exit_code), _decode(stdout), _decode(stderr),
+                                        elapsed_seconds=elapsed)
+        try:
+            captured = decode_capture(stdout)
+        except (ValueError, TypeError, KeyError) as exc:
+            raise SandboxRuntimeError('SANDBOX_COMMAND_FAILED', 'Invalid command capture response') from exc
+        timed_out = exit_means_timeout(int(captured['exit_code']), elapsed, timeout)
+        return SandboxCommandResult(
+            exit_code=int(captured['exit_code']),
+            stdout=_decode(captured['stdout']),
+            stderr=_decode(captured['stderr']),
+            timed_out=timed_out,
+            elapsed_seconds=elapsed,
+            output_files=captured['output_files'],
+            output_bytes=captured['output_bytes'],
+            output_excerpt=captured['inline_excerpt'],
+        )
+
+    async def list_files(self, path: str = "/workspace") -> list[dict]:
+        target = _workspace_path(path)
+        source = """
+import json
+import os
+import sys
+from pathlib import Path
+
+root = Path("/workspace").resolve()
+path = Path(sys.argv[1]).resolve()
+if path != root and root not in path.parents:
+    raise PermissionError("path must stay inside /workspace")
+if not path.exists():
+    raise FileNotFoundError(f"directory does not exist: {path}")
+if not path.is_dir():
+    raise NotADirectoryError(f"not a directory: {path}")
+# Seed tree for the fresh-run context message: never recurse INTO a mounted
+# Skill package tree from /workspace root — asset-rich packages ship tens of
+# thousands of files (and os.walk would stat every one under gVisor). Package
+# internals are discovered via read_skill/tool calls against the skill root;
+# listing that root directly still walks normally.
+skip_roots = set()
+if path == root:
+    skills_dir = root / "skills"
+    if skills_dir.is_dir():
+        skip_roots = [skills_dir / name for name in os.listdir(skills_dir)]
+    skip_roots = {p.resolve() for p in skip_roots}
+capture_root = root / "work" / "command-output"
+if path != capture_root and capture_root not in path.parents:
+    skip_roots.add(capture_root.resolve())
+items = []
+dirs_walked = 0
+for current, dirnames, filenames in os.walk(path, followlinks=False):
+    dirs_walked += 1
+    if dirs_walked > 2000:
+        break
+    current_path = Path(current)
+    # Prune package trees (and symlinked roots like deps mounts) in-place so
+    # os.walk never descends into them.
+    dirnames[:] = [d for d in dirnames if not (current_path / d).resolve() in skip_roots]
+    for name in sorted(dirnames + filenames):
+        if len(items) >= 500:
+            break
+        item = current_path / name
+        if item.is_symlink():
+            continue
+        try:
+            is_dir = item.is_dir()
+            size = item.stat().st_size
+        except OSError:
+            continue
+        # Surface each mounted skill root itself (one entry) without contents.
+        resolved = item.resolve()
+        if resolved in skip_roots:
+            is_dir = True
+        items.append({
+            "path": str(item),
+            "size": size,
+            "type": "dir" if is_dir else "file",
+        })
+    if len(items) >= 500:
+        break
+print(json.dumps(items, ensure_ascii=False))
+"""
+        # A read-only directory listing must not kill a whole (possibly resumed)
+        # task on one transient gofer/exec glitch: retry briefly before raising.
+        last_error = ""
+        for attempt in range(3):
+            result = await self.command(["python3", "-c", source, target], timeout_seconds=30)
+            if result.exit_code == 0:
+                try:
+                    value = json.loads(result.stdout)
+                    return value if isinstance(value, list) else []
+                except json.JSONDecodeError:
+                    last_error = f"invalid JSON (attempt {attempt + 1}); head={result.stdout[:200]!r}"
+            else:
+                last_error = f"exit={result.exit_code} (attempt {attempt + 1}): {(result.stderr or '')[:300]}"
+            if attempt < 2:
+                await asyncio.sleep(1.5 * (attempt + 1))
+        raise SandboxRuntimeError("SANDBOX_LIST_FAILED", f"Sandbox returned an invalid file list: {last_error}")
+
+    async def read_text(self, path: str, *, offset: int = 0, limit: int = 30_000) -> str:
+        return (await self.read_text_window(path, offset=offset, limit=limit))["content"]
+
+    async def read_text_window(self, path: str, *, offset: int = 0, limit: int = 30_000) -> dict:
+        """Return a bounded text window with measured character/EOF metadata."""
+        target = _workspace_path(path, allow_root=False)
+        offset = max(offset, 0)
+        limit = min(max(limit, 1), 60_000)
+        source = """
+import json, sys
+from pathlib import Path
+
+root = Path("/workspace").resolve()
+path = Path(sys.argv[1]).resolve()
+if root not in path.parents:
+    raise PermissionError("path must stay inside /workspace")
+if not path.exists():
+    raise FileNotFoundError(f"file does not exist: {path}")
+if not path.is_file():
+    raise IsADirectoryError(f"not a file: {path}")
+if path.is_symlink():
+    raise PermissionError(f"symbolic links cannot be read: {path}")
+data = path.read_text(encoding="utf-8", errors="replace")
+start = int(sys.argv[2])
+limit = int(sys.argv[3])
+content = data[start:start + limit]
+end = start + len(content)
+eof = end >= len(data)
+print(json.dumps({"ok": True, "path": sys.argv[1], "content": content,
+    "offset": start, "limit": limit, "total_chars": len(data),
+    "returned_chars": len(content), "eof": eof, "complete": start == 0 and eof,
+    "truncated": not eof, "next_offset": None if eof else end}, ensure_ascii=False))
+"""
+        result = await self.command(
+            ["python3", "-c", source, target, str(offset), str(limit)], timeout_seconds=30
+        )
+        if result.exit_code != 0:
+            raise SandboxRuntimeError("SANDBOX_READ_FAILED", result.stderr or "Could not read file")
+        try:
+            window = json.loads(result.stdout)
+            if not isinstance(window, dict) or not isinstance(window.get("content"), str):
+                raise ValueError('content is missing')
+            end = offset + len(window['content'])
+            total = window.get('total_chars')
+            if (type(total) is not int or total < 0
+                    or window.get('offset') != offset or window.get('limit') != limit
+                    or len(window['content']) != min(limit, max(total - offset, 0))
+                    or window.get('returned_chars') != len(window['content'])
+                    or type(window.get('eof')) is not bool
+                    or window['eof'] != (end >= total)
+                    or type(window.get('complete')) is not bool
+                    or window.get('complete') != (offset == 0 and window['eof'])
+                    or type(window.get('truncated')) is not bool
+                    or window.get('truncated') != (not window['eof'])
+                    or window.get('next_offset') != (None if window['eof'] else end)):
+                raise ValueError('inconsistent text-window metadata')
+        except (ValueError, TypeError) as exc:
+            raise SandboxRuntimeError('SANDBOX_READ_FAILED', 'Invalid text-window response') from exc
+        return window
+
+    async def write_text(self, path: str, content: str) -> None:
+        data = content.encode("utf-8")
+        if len(data) > MAX_WRITE_BYTES:
+            raise SandboxRuntimeError(
+                "SANDBOX_WRITE_TOO_LARGE",
+                f"One write is limited to {MAX_WRITE_BYTES // (1024 * 1024)} MiB",
+            )
+        import base64
+
+        target = _workspace_path(path, allow_root=False)
+        # Content rides to the container as a base64 argv item, so each chunk
+        # stays under the 384 KiB internal-argument ceiling. The first chunk
+        # truncates, later chunks append — this makes the effective write cap
+        # MAX_WRITE_BYTES rather than the old single-arg 256 KiB limit, which
+        # used to make oversized command-result persistence fail fatally.
+        source = """
+import base64
+import sys
+from pathlib import Path
+
+root = Path("/workspace").resolve()
+path = Path(sys.argv[1]).resolve()
+if root not in path.parents:
+    raise PermissionError("path must stay inside /workspace")
+if path.exists() and path.is_dir():
+    raise IsADirectoryError(f"not a file: {path}")
+if path.is_symlink():
+    raise PermissionError(f"symbolic links cannot be written: {path}")
+path.parent.mkdir(parents=True, exist_ok=True)
+mode = sys.argv[3]
+with open(path, mode) as handle:
+    handle.write(base64.b64decode(sys.argv[2]))
+"""
+        chunks = [data[i:i + WRITE_CHUNK_BYTES] for i in range(0, len(data), WRITE_CHUNK_BYTES)] or [b""]
+        for index, chunk in enumerate(chunks):
+            encoded = base64.b64encode(chunk).decode("ascii")
+            mode = "wb" if index == 0 else "ab"
+            result = await self.command(
+                ["python3", "-c", source, target, encoded, mode],
+                timeout_seconds=30,
+                # Content is split into <=256 KiB chunks above and Base64 is
+                # data, not code. Agent-authored command calls never receive
+                # this exemption.
+                allow_large_arguments=True,
+            )
+            if result.exit_code != 0:
+                raise SandboxRuntimeError("SANDBOX_WRITE_FAILED", result.stderr or "Could not write file")
+
+    def download_file(self, path: str) -> bytes:
+        target = _workspace_path(path, allow_root=False)
+        if not target.startswith("/workspace/output/"):
+            raise SandboxRuntimeError("SANDBOX_ARTIFACT_DENIED", "Artifacts must be under /workspace/output")
+        return self.read_workspace_file(target)
+
+    def read_workspace_file(self, path: str) -> bytes:
+        """Read a bounded regular sandbox file; never a host filesystem path."""
+        if self.container is None:
+            raise SandboxRuntimeError("SANDBOX_NOT_RUNNING", "Sandbox is not running")
+        target = _workspace_path(path, allow_root=False)
+        try:
+            stream, stat = self.container.get_archive(target)
+            size = int(stat.get("size") or 0)
+            if size <= 0 or size > settings.sandbox_max_artifact_bytes:
+                raise SandboxRuntimeError(
+                    "SANDBOX_ARTIFACT_SIZE",
+                    f"Artifact {'is empty' if size <= 0 else 'exceeds the configured limit'}: "
+                    f"{target}; size_bytes={size}; limit_bytes={settings.sandbox_max_artifact_bytes}. "
+                    "Regenerate empty output or reduce oversized output before retrying verification."
+                )
+            payload = b"".join(stream)
+        except NotFound as exc:
+            raise SandboxRuntimeError("SANDBOX_ARTIFACT_MISSING", f"Artifact does not exist: {target}") from exc
+        except DockerException as exc:
+            raise SandboxRuntimeError("SANDBOX_ARTIFACT_DOWNLOAD_FAILED", str(exc)) from exc
+        with tarfile.open(fileobj=io.BytesIO(payload), mode="r:*") as archive:
+            members = [item for item in archive.getmembers() if item.isfile() and not item.issym()]
+            if len(members) != 1:
+                raise SandboxRuntimeError("SANDBOX_ARTIFACT_INVALID", "Expected one regular artifact file")
+            source = archive.extractfile(members[0])
+            data = source.read() if source else b""
+        if len(data) != size:
+            raise SandboxRuntimeError("SANDBOX_ARTIFACT_INVALID", "Artifact size changed during collection")
+        return data
+
+
+def docker_client() -> docker.DockerClient:
+    try:
+        client = docker.from_env()
+        client.ping()
+        info = client.info()
+    except DockerException as exc:
+        raise SandboxRuntimeError("DOCKER_UNAVAILABLE", f"Docker daemon is unavailable: {exc}") from exc
+    if settings.sandbox_runtime and settings.sandbox_runtime not in (info.get("Runtimes") or {}):
+        raise SandboxRuntimeError(
+            "SANDBOX_RUNTIME_MISSING",
+            f"Docker runtime {settings.sandbox_runtime!r} is not registered",
+        )
+    try:
+        client.images.get(settings.sandbox_image)
+    except ImageNotFound as exc:
+        raise SandboxRuntimeError(
+            "SANDBOX_IMAGE_MISSING", f"Sandbox image is unavailable: {settings.sandbox_image}"
+        ) from exc
+    return client
+
+
+def cleanup_stale_sandboxes(
+    client: docker.DockerClient,
+    *,
+    protected_job_ids: set[str] | None = None,
+) -> None:
+    protected = protected_job_ids or set()
+    for label in ("skillgo.sandbox=true", "skillgo.stager=true"):
+        for container in client.containers.list(all=True, filters={"label": label}):
+            if str((container.labels or {}).get("skillgo.job_id") or "") in protected:
+                continue
+            try:
+                container.remove(force=True)
+            except DockerException:
+                continue
+    for volume in client.volumes.list(filters={"label": "skillgo.workspace=true"}):
+        if str((volume.attrs.get("Labels") or {}).get("skillgo.job_id") or "") in protected:
+            continue
+        try:
+            volume.remove(force=True)
+        except DockerException:
+            continue
+
+
+def cleanup_job_sandboxes(client: docker.DockerClient, job_id: str) -> None:
+    """Remove only containers and workspaces owned by one expired job lease."""
+
+    for label in ("skillgo.sandbox=true", "skillgo.stager=true"):
+        for container in client.containers.list(
+            all=True,
+            filters={"label": [label, f"skillgo.job_id={job_id}"]},
+        ):
+            try:
+                container.remove(force=True)
+            except DockerException:
+                continue
+    for volume in client.volumes.list(
+        filters={"label": ["skillgo.workspace=true", f"skillgo.job_id={job_id}"]}
+    ):
+        try:
+            volume.remove(force=True)
+        except DockerException:
+            continue
+
+
+def cleanup_execution_sandbox(
+    client: docker.DockerClient,
+    *,
+    job_id: str,
+    execution_id: str,
+) -> None:
+    """Remove one expired attempt without touching a newer attempt of the job."""
+
+    for label in ("skillgo.sandbox=true", "skillgo.stager=true"):
+        for container in client.containers.list(
+            all=True, filters={"label": [label, f"skillgo.job_id={job_id}"]}
+        ):
+            labels = container.labels or {}
+            recorded_execution = str(labels.get("skillgo.execution_id") or job_id)
+            if recorded_execution != execution_id:
+                continue
+            try:
+                container.remove(force=True)
+            except DockerException:
+                continue
+    for volume in client.volumes.list(
+        filters={"label": ["skillgo.workspace=true", f"skillgo.job_id={job_id}"]}
+    ):
+        labels = volume.attrs.get("Labels") or {}
+        recorded_execution = str(labels.get("skillgo.execution_id") or job_id)
+        if recorded_execution != execution_id:
+            continue
+        try:
+            volume.remove(force=True)
+        except DockerException:
+            continue
+
+
+def package_skill_root(file_names: Iterable[str], *, base_root: str = "/workspace/skill") -> str:
+    candidates = []
+    for name in file_names:
+        path = PurePosixPath(name.replace("\\", "/"))
+        if path.name.lower() == "skill.md" and ".." not in path.parts:
+            candidates.append(path.parent)
+    if len(candidates) != 1:
+        raise SandboxRuntimeError("SKILL_PACKAGE_INVALID", "Package must contain exactly one SKILL.md")
+    relative = str(candidates[0])
+    normalized_base = str(PurePosixPath(base_root))
+    return normalized_base if relative == "." else f"{normalized_base}/{relative}"
